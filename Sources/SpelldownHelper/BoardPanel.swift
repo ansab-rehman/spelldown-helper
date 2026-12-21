@@ -120,13 +120,9 @@ struct TileButton: View {
     let save: (Tile) -> Void
 
     @State private var editing = false
-    @State private var letter = ""
-    @State private var color = TileColor.gray
 
     var body: some View {
         Button {
-            letter = String(tile.letter)
-            color = tile.color
             editing = true
         } label: {
             Text(String(tile.letter))
@@ -137,10 +133,37 @@ struct TileButton: View {
         }
         .buttonStyle(.plain)
         .help("Click to correct")
-        .popover(isPresented: $editing) { editor }
+        .popover(isPresented: $editing) {
+            TileEditor(tile: tile) {
+                save($0)
+                editing = false
+            }
+        }
     }
 
-    private var editor: some View {
+    private static func fill(_ color: TileColor) -> Color {
+        switch color {
+        case .gray: Color(red: 103 / 255, green: 111 / 255, blue: 133 / 255)
+        case .yellow: Color(red: 247 / 255, green: 204 / 255, blue: 115 / 255)
+        case .green: Color(red: 95 / 255, green: 179 / 255, blue: 156 / 255)
+        }
+    }
+}
+
+/// The correction popover. Its own view, so it starts from the tile that was clicked.
+private struct TileEditor: View {
+    let save: (Tile) -> Void
+
+    @State private var letter: String
+    @State private var color: TileColor
+
+    init(tile: Tile, save: @escaping (Tile) -> Void) {
+        self.save = save
+        _letter = State(initialValue: String(tile.letter))
+        _color = State(initialValue: tile.color)
+    }
+
+    var body: some View {
         VStack(spacing: 10) {
             TextField("Letter", text: $letter)
                 .font(.title.bold())
@@ -169,14 +192,5 @@ struct TileButton: View {
     private func commit() {
         guard let character = letter.first else { return }
         save(Tile(letter: character, color: color))
-        editing = false
-    }
-
-    private static func fill(_ color: TileColor) -> Color {
-        switch color {
-        case .gray: Color(red: 103 / 255, green: 111 / 255, blue: 133 / 255)
-        case .yellow: Color(red: 247 / 255, green: 204 / 255, blue: 115 / 255)
-        case .green: Color(red: 95 / 255, green: 179 / 255, blue: 156 / 255)
-        }
     }
 }
