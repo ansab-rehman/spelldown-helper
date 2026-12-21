@@ -64,6 +64,13 @@ final class AppModel: ObservableObject {
                 MainActor.assumeIsolated { self?.refreshCameras() }
             }
         }
+        #if DEBUG
+        // Screenshot runs never touch the camera, so nothing real can end up in a picture.
+        if DevSnapshot.isRequested {
+            DevSnapshot.run(model: self)
+            return
+        }
+        #endif
         requestCamera()
     }
 
@@ -126,6 +133,10 @@ final class AppModel: ObservableObject {
         panel.allowedContentTypes = [.image]
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        open(url)
+    }
+
+    func open(_ url: URL) {
         guard let image = Self.loadImage(url) else {
             errorMessage = "Could not open that image."
             return
