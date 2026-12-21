@@ -1,0 +1,174 @@
+import AppKit
+import AVFoundation
+import ImageIO
+import SpelldownCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+@MainActor
+final class AppModel: ObservableObject {
+    struct CameraChoice: Identifiable, Hashable {
+        var id: String
+        var name: String
+    }
+
+    @Published var snapshot = Snapshot()
+    @Published var cameras: [CameraChoice] = []
+    @Published var cameraID = "" {
+        didSet { if cameraID != oldValue { selectCamera() } }
+    }
+    @Published var mirror = MirrorMode.auto {
+        didSet { pipeline.setMirror(mirror) }
+    }
+    @Published var permissionDenied = false
+    @Published var errorMessage: String?
+
+    let preview = PreviewNSView()
+
+    private let pipeline = Pipeline()
+    private let camera = Camera()
+    private var started = false
+    /// True while an opened image is on screen; camera frames are then not drawn.
+    private var holdingStill = false
+    private var stillImage: CGImage?
+    private let framePending = FrameGate()
+    private let savedCameraKey = "cameraID"
+
+    func start() {
+        guard !started else { return }
+        started = true
+
+        pipeline.onSnapshot = { [weak self] snapshot in
+            DispatchQueue.main.async { self?.receive(snapshot) }
+        }
+        pipeline.onError = { [weak self] message in
+            DispatchQueue.main.async { self?.errorMessage = message }
+        }
+        pipeline.load()
+
+        let pipeline = pipeline
+        let gate = framePending
+        camera.onFrame = { [weak self] image in
+            pipeline.submit(image)
+            // Never queue up preview frames behind a busy main thread.
+            guard gate.enter() else { return }
+            DispatchQueue.main.async {
+                gate.leave()
+                guard let self, !self.holdingStill else { return }
+                self.preview.show(image)
+            }
+        }
+
+        for name in [AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshCameras() }
+            }
+        }
+        requestCamera()
+    }
+
+    private func requestCamera() {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            refreshCameras()
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+                DispatchQueue.main.async {
+                    if granted { self?.refreshCameras() } else { self?.permissionDenied = true }
+                }
+            }
+        default:
+            permissionDenied = true
+        }
+    }
+
+    private func refreshCameras() {
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { return }
+        cameras = Camera.devices().map { CameraChoice(id: $0.uniqueID, name: $0.localizedName) }
+        if cameras.contains(where: { $0.id == cameraID }) { return }
+        let saved = UserDefaults.standard.string(forKey: savedCameraKey)
+        // Built-in first by default (discovery order).
+        cameraID = cameras.first { $0.id == saved }?.id ?? cameras.first?.id ?? ""
+        if cameras.isEmpty { errorMessage = "No camera found. You can still use Open image…" }
+    }
+
+    private func selectCamera() {
+        guard !cameraID.isEmpty else { return }
+        errorMessage = nil
+        camera.use(deviceID: cameraID) { [weak self] problem in
+            DispatchQueue.main.async { self?.errorMessage = problem }
+        }
+    }
+
+    /// Only an explicit pick is remembered, not an automatic fallback.
+    func userPicked(camera id: String) {
+        cameraID = id
+        UserDefaults.standard.set(id, forKey: savedCameraKey)
+    }
+
+    private func receive(_ new: Snapshot) {
+        holdingStill = new.showingStill
+        if new.showingStill, let stillImage { preview.show(stillImage) }
+        preview.show(outlines: new.outlines)
+        snapshot = new
+    }
+
+    func newGame() { pipeline.newGame() }
+
+    func backToCamera() { pipeline.newGame() }
+
+    func correct(box: Int, row: Int, column: Int, tile: Tile) {
+        pipeline.correct(box: box, row: row, column: column, tile: tile)
+    }
+
+    func openImage() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let image = Self.loadImage(url) else {
+            errorMessage = "Could not open that image."
+            return
+        }
+        errorMessage = nil
+        stillImage = image
+        holdingStill = true
+        preview.show(image)
+        preview.show(outlines: [])
+        pipeline.open(image)
+    }
+
+    /// Full size, with the EXIF orientation applied.
+    private static func loadImage(_ url: URL) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = info[kCGImagePropertyPixelWidth] as? Int,
+              let height = info[kCGImagePropertyPixelHeight] as? Int else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(width, height),
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+}
+
+/// Lets one preview frame at a time wait for the main thread.
+final class FrameGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending = false
+
+    func enter() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if pending { return false }
+        pending = true
+        return true
+    }
+
+    func leave() {
+        lock.lock()
+        pending = false
+        lock.unlock()
+    }
+}

@@ -1,0 +1,179 @@
+import CoreGraphics
+import Foundation
+import SpelldownCore
+import os
+
+/// What the window shows. Produced on the pipeline queue, consumed on the main thread.
+struct Snapshot: Sendable {
+    enum Tracking: Sendable { case waiting, reading, lost, still, noBoardInImage }
+    var boards: Boards = Array(repeating: BoardState(), count: 4)
+    var advice: Advice?
+    var tracking: Tracking = .waiting
+    var mirrored = false
+    var outlines: [[CGPoint]] = []
+    var showingStill = false
+}
+
+/// Reading, stabilizing and solving. All mutable state is confined to `queue`.
+final class Pipeline: @unchecked Sendable {
+    var onSnapshot: (@Sendable (Snapshot) -> Void)?
+    var onError: (@Sendable (String) -> Void)?
+
+    private let queue = DispatchQueue(label: "spelldown.pipeline", qos: .userInitiated)
+    private let busy = OSAllocatedUnfairLock(initialState: false)
+
+    private var reader: BoardReader?
+    private var solver: Solver?
+    private var stabilizer = Stabilizer()
+    private var corrections = Corrections()
+    private var mirror = MirrorMode.auto
+    private var snapshot = Snapshot()
+    private var advisedBoards: Boards?
+
+    // Still-image mode: held until the camera repeatedly reads something else.
+    private var still: CGImage?
+    private var stillBoards: Boards?
+    private var differingFrames: [Boards] = []
+
+    func load() {
+        queue.async { [self] in
+            do {
+                reader = try BoardReader(fontURL: Self.resource("OpenSans", "ttf"))
+                solver = try Solver(wordsURL: Self.resource("words", "tsv"))
+                publish()
+            } catch {
+                onError?("Could not load resources: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private static func resource(_ name: String, _ ext: String) -> URL {
+        // The fallback is only for `swift run` from the package folder.
+        Bundle.main.url(forResource: name, withExtension: ext)
+            ?? URL(fileURLWithPath: "Resources/\(name).\(ext)")
+    }
+
+    /// Called for every camera frame; frames that arrive while one is in progress are dropped.
+    func submit(_ image: CGImage) {
+        let free = busy.withLock { isBusy in
+            if isBusy { return false }
+            isBusy = true
+            return true
+        }
+        guard free else { return }
+        queue.async { [self] in
+            process(image)
+            busy.withLock { $0 = false }
+        }
+    }
+
+    func open(_ image: CGImage) {
+        queue.async { [self] in readStill(image) }
+    }
+
+    func setMirror(_ mode: MirrorMode) {
+        queue.async { [self] in
+            mirror = mode
+            if let still { readStill(still) }
+        }
+    }
+
+    func newGame() {
+        queue.async { [self] in
+            resetGame()
+            leaveStill()
+            snapshot.tracking = .waiting
+            snapshot.outlines = []
+            publish()
+        }
+    }
+
+    func correct(box: Int, row: Int, column: Int, tile: Tile) {
+        queue.async { [self] in
+            corrections.set(box: box, row: row, column: column, tile: tile)
+            publish()
+        }
+    }
+
+    // MARK: - On the queue
+
+    private func resetGame() {
+        stabilizer.reset()
+        corrections.clear()
+    }
+
+    private func leaveStill() {
+        still = nil
+        stillBoards = nil
+        differingFrames = []
+        snapshot.showingStill = false
+    }
+
+    private func readStill(_ image: CGImage) {
+        guard let reading = reader?.read(image, mirror: mirror) else {
+            snapshot.tracking = .noBoardInImage
+            snapshot.outlines = []
+            // Show the picture anyway so it is clear what was tried.
+            still = image
+            stillBoards = nil
+            differingFrames = []
+            snapshot.showingStill = true
+            publish()
+            return
+        }
+        resetGame()
+        for _ in 0..<3 { stabilizer.ingest(reading.boards) }
+        still = image
+        stillBoards = reading.boards
+        differingFrames = []
+        snapshot.showingStill = true
+        snapshot.tracking = .still
+        snapshot.mirrored = reading.mirrored
+        snapshot.outlines = reading.outlines
+        publish()
+    }
+
+    private func process(_ image: CGImage) {
+        let reading = reader?.read(image, mirror: mirror)
+
+        if still != nil {
+            // Leave the still result only after three reads of a different, non-empty game.
+            guard let reading, reading.boards != stillBoards,
+                  reading.boards.contains(where: { !$0.rows.isEmpty }) else { return }
+            differingFrames.append(reading.boards)
+            guard differingFrames.count >= 3 else { return }
+            let frames = differingFrames
+            resetGame()
+            leaveStill()
+            frames.dropLast().forEach { stabilizer.ingest($0) }
+        }
+
+        let game = stabilizer.gameID
+        stabilizer.ingest(reading?.boards)
+        // A new game, so old corrections no longer apply.
+        if stabilizer.gameID != game { corrections.clear() }
+
+        if let reading {
+            snapshot.tracking = .reading
+            snapshot.mirrored = reading.mirrored
+            snapshot.outlines = reading.outlines
+        } else {
+            if snapshot.tracking != .waiting { snapshot.tracking = .lost }
+            snapshot.outlines = []
+        }
+        publish()
+    }
+
+    private func publish() {
+        let boards = corrections.apply(to: stabilizer.boards)
+        snapshot.boards = boards
+        if boards != advisedBoards, let solver {
+            // Show the tiles at once, then the suggestions when they are ready.
+            snapshot.advice = nil
+            onSnapshot?(snapshot)
+            snapshot.advice = solver.advise(boards)
+            advisedBoards = boards
+        }
+        onSnapshot?(snapshot)
+    }
+}

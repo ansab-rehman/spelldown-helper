@@ -1,0 +1,67 @@
+{
+ "order": [
+  "top-left",
+  "top-right",
+  "bottom-left",
+  "bottom-right"
+ ],
+ "key": "g green, y yellow, x gray",
+ "boards": [
+  [
+   {
+    "word": "WHALE",
+    "colors": "xxyxx"
+   },
+   {
+    "word": "FARMS",
+    "colors": "xgxxx"
+   }
+  ],
+  [
+   {
+    "word": "CORES",
+    "colors": "xxyxx"
+   },
+   {
+    "word": "BRAIN",
+    "colors": "xygxx"
+   },
+   {
+    "word": "FLANK",
+    "colors": "xxgxx"
+   }
+  ],
+  [
+   {
+    "word": "THANE",
+    "colors": "xyxxx"
+   },
+   {
+    "word": "MUSHY",
+    "colors": "xxyyx"
+   },
+   {
+    "word": "HOLDS",
+    "colors": "yxxxy"
+   },
+   {
+    "word": "FRESH",
+    "colors": "xxxgg"
+   }
+  ],
+  [
+   {
+    "word": "BORES",
+    "colors": "xxxyx"
+   },
+   {
+    "word": "DEALT",
+    "colors": "xyyxx"
+   },
+   {
+    "word": "CAUSE",
+    "colors": "ggxxg"
+   }
+  ]
+ ]
+}
