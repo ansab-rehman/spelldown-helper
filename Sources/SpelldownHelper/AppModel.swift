@@ -21,12 +21,15 @@ final class AppModel: ObservableObject {
         didSet { pipeline.setMirror(mirror) }
     }
     @Published var permissionDenied = false
+    /// False after "Stop camera", until "Start camera".
+    @Published private(set) var cameraOn = true
     @Published var errorMessage: String?
 
     let preview = PreviewNSView()
 
     private let pipeline = Pipeline()
     private let camera = Camera()
+    private let gate = CameraGate()
     private var started = false
     /// True while an opened image is on screen; camera frames are then not drawn.
     private var holdingStill = false
@@ -47,14 +50,16 @@ final class AppModel: ObservableObject {
         pipeline.load()
 
         let pipeline = pipeline
-        let gate = framePending
+        let pending = framePending
+        let gate = gate
         camera.onFrame = { [weak self] image in
-            pipeline.submit(image)
+            guard let ticket = gate.ticket() else { return }
+            pipeline.submit(image) { gate.isCurrent(ticket) }
             // Never queue up preview frames behind a busy main thread.
-            guard gate.enter() else { return }
+            guard pending.enter() else { return }
             DispatchQueue.main.async {
-                gate.leave()
-                guard let self, !self.holdingStill else { return }
+                pending.leave()
+                guard let self, !self.holdingStill, gate.isCurrent(ticket) else { return }
                 self.preview.show(image)
             }
         }
@@ -99,12 +104,37 @@ final class AppModel: ObservableObject {
         if cameras.isEmpty { errorMessage = "No camera found. You can still use Open image…" }
     }
 
+    /// The only place the camera is turned on; it does nothing while the user has it stopped.
     private func selectCamera() {
-        guard !cameraID.isEmpty else { return }
+        guard !cameraID.isEmpty, let ticket = gate.ticket() else { return }
         errorMessage = nil
+        let gate = gate
         camera.use(deviceID: cameraID) { [weak self] problem in
-            DispatchQueue.main.async { self?.errorMessage = problem }
+            DispatchQueue.main.async {
+                if gate.isCurrent(ticket) { self?.errorMessage = problem }
+            }
         }
+    }
+
+    var canToggleCamera: Bool { !permissionDenied && !cameraID.isEmpty }
+
+    func toggleCamera() {
+        if cameraOn { stopCamera() } else { startCamera() }
+    }
+
+    private func stopCamera() {
+        gate.stop()
+        cameraOn = false
+        errorMessage = nil
+        camera.stop()
+        if !holdingStill { preview.clear() }
+        pipeline.cameraStopped()
+    }
+
+    private func startCamera() {
+        gate.start()
+        cameraOn = true
+        selectCamera()
     }
 
     /// Only an explicit pick is remembered, not an automatic fallback.
@@ -115,7 +145,12 @@ final class AppModel: ObservableObject {
 
     private func receive(_ new: Snapshot) {
         holdingStill = new.showingStill
-        if new.showingStill, let stillImage { preview.show(stillImage) }
+        if new.showingStill, let stillImage {
+            preview.show(stillImage)
+        } else if !cameraOn {
+            // An opened image was just closed; there is no live picture to replace it.
+            preview.clear()
+        }
         preview.show(outlines: new.outlines)
         snapshot = new
     }

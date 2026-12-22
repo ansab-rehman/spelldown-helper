@@ -54,7 +54,8 @@ final class Pipeline: @unchecked Sendable {
     }
 
     /// Called for every camera frame; frames that arrive while one is in progress are dropped.
-    func submit(_ image: CGImage) {
+    /// `wanted` turns false if the camera was stopped while the frame was waiting or being read.
+    func submit(_ image: CGImage, wanted: @escaping @Sendable () -> Bool) {
         let free = busy.withLock { isBusy in
             if isBusy { return false }
             isBusy = true
@@ -62,8 +63,19 @@ final class Pipeline: @unchecked Sendable {
         }
         guard free else { return }
         queue.async { [self] in
-            process(image)
+            process(image, wanted: wanted)
             busy.withLock { $0 = false }
+        }
+    }
+
+    /// Keeps the boards, but drops what only described the live picture.
+    func cameraStopped() {
+        queue.async { [self] in
+            differingFrames = []
+            guard still == nil else { return }
+            snapshot.tracking = .waiting
+            snapshot.outlines = []
+            publish()
         }
     }
 
@@ -133,8 +145,9 @@ final class Pipeline: @unchecked Sendable {
         publish()
     }
 
-    private func process(_ image: CGImage) {
+    private func process(_ image: CGImage, wanted: () -> Bool) {
         let reading = reader?.read(image, mirror: mirror)
+        guard wanted() else { return }
 
         if still != nil {
             // Leave the still result only after three reads of a different, non-empty game.

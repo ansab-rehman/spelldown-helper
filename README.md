@@ -44,6 +44,9 @@ It is signed ad hoc, so macOS may ask again after a rebuild.
 5. **Camera** picks a built-in, external or Continuity camera. **Flip** is Auto, Normal or Flipped.
 6. **Open image…** reads a screenshot or photo instead. It stays on screen until you press
    **Back to camera** or the camera reads a different game.
+7. **Stop camera**, at the bottom left, turns the camera off while you are not using it. The boards
+   and suggestions stay, and **Open image…**, **New game** and tile fixes still work. The camera
+   stays off until you press **Start camera** (or quit and reopen the app).
 
 A tilted, mirrored picture being read (a simulated camera picture from `fixtures/`):
 

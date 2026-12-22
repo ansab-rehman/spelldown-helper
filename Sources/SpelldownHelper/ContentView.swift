@@ -45,20 +45,41 @@ struct ContentView: View {
                 PreviewView(view: model.preview)
                 if model.permissionDenied && !model.snapshot.showingStill {
                     permissionMessage
+                } else if !model.cameraOn && !model.snapshot.showingStill {
+                    cameraOffMessage
                 }
             }
-            HStack(spacing: 8) {
-                Circle().fill(statusColor).frame(width: 10, height: 10)
-                Text(model.errorMessage ?? statusText)
-                    .font(.title3)
-                    .lineLimit(2)
-                Spacer()
-                if model.snapshot.showingStill {
-                    Button("Back to camera") { model.backToCamera() }
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    Circle().fill(statusColor).frame(width: 10, height: 10)
+                    Text(model.errorMessage ?? statusText)
+                        .font(.title3)
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
                 }
+                HStack(spacing: 8) {
+                    Button { model.toggleCamera() } label: {
+                        Label(model.cameraOn ? "Stop camera" : "Start camera",
+                              systemImage: model.cameraOn ? "video.slash.fill" : "video.fill")
+                    }
+                    .disabled(!model.canToggleCamera)
+                    Spacer()
+                    if model.snapshot.showingStill {
+                        Button(model.cameraOn ? "Back to camera" : "Close image") { model.backToCamera() }
+                    }
+                }
+                .controlSize(.large)
             }
             .padding(10)
         }
+    }
+
+    private var cameraOffMessage: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "video.slash").font(.system(size: 40))
+            Text("Camera is off").font(.title2.bold())
+        }
+        .foregroundStyle(.white)
     }
 
     private var permissionMessage: some View {
@@ -81,7 +102,7 @@ struct ContentView: View {
     private var statusText: String {
         let flipped = model.snapshot.mirrored ? " (flipped picture)" : ""
         switch model.snapshot.tracking {
-        case .waiting: return "Show the four boxes to the camera"
+        case .waiting: return model.cameraOn ? "Show the four boxes to the camera" : "Camera is off"
         case .reading: return "Reading" + flipped
         case .lost: return "Board out of view, keeping the last result"
         case .still: return "Showing opened image" + flipped

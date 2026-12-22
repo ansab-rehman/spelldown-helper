@@ -36,6 +36,17 @@ final class PreviewNSView: NSView {
         CATransaction.commit()
     }
 
+    /// Back to plain black, with no picture and no outlines.
+    func clear() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        imageLayer.contents = nil
+        imageSize = .zero
+        outlines = []
+        outlineLayer.path = nil
+        CATransaction.commit()
+    }
+
     func show(outlines: [[CGPoint]]) {
         self.outlines = outlines
         CATransaction.begin()
