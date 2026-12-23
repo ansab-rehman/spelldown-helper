@@ -29,6 +29,8 @@ final class Pipeline: @unchecked Sendable {
     private var mirror = MirrorMode.auto
     private var snapshot = Snapshot()
     private var advisedBoards: Boards?
+    private var learned: LearnedWords?
+    private var game = 0  // goes up whenever the boards are cleared for another game
 
     // Still-image mode: held until the camera repeatedly reads something else.
     private var still: CGImage?
@@ -40,10 +42,36 @@ final class Pipeline: @unchecked Sendable {
             do {
                 reader = try BoardReader(fontURL: Self.resource("OpenSans", "ttf"))
                 solver = try Solver(wordsURL: Self.resource("words", "tsv"))
+                learned = LearnedWords(directory: Self.learnedDirectory)
+                solver?.learn(learned?.counts ?? [:])
                 publish()
             } catch {
                 onError?("Could not load resources: \(error.localizedDescription)")
             }
+        }
+    }
+
+    private static var learnedDirectory: URL {
+        #if DEBUG
+        // Screenshot and trial runs can be pointed away from the real file.
+        if let path = ProcessInfo.processInfo.environment["SPELLDOWN_LEARNED_DIR"] {
+            return URL(fileURLWithPath: path)
+        }
+        #endif
+        return URL.applicationSupportDirectory.appendingPathComponent("Spelldown Helper")
+    }
+
+    func learnedCount(_ reply: @escaping @Sendable (Int) -> Void) {
+        queue.async { [self] in reply(learned?.entries.count ?? 0) }
+    }
+
+    func forgetLearned() {
+        queue.async { [self] in
+            learned?.forget()
+            if let problem = learned?.saveError { onError?(problem) }
+            solver?.learn([:])
+            advisedBoards = nil
+            publish()
         }
     }
 
@@ -103,7 +131,7 @@ final class Pipeline: @unchecked Sendable {
     func correct(box: Int, row: Int, column: Int, tile: Tile) {
         queue.async { [self] in
             corrections.set(box: box, row: row, column: column, tile: tile)
-            publish()
+            publish(corrected: box)
         }
     }
 
@@ -112,6 +140,7 @@ final class Pipeline: @unchecked Sendable {
     private func resetGame() {
         stabilizer.reset()
         corrections.clear()
+        game += 1
     }
 
     private func leaveStill() {
@@ -161,10 +190,13 @@ final class Pipeline: @unchecked Sendable {
             frames.dropLast().forEach { stabilizer.ingest($0) }
         }
 
-        let game = stabilizer.gameID
+        let gameID = stabilizer.gameID
         stabilizer.ingest(reading?.boards)
         // A new game, so old corrections no longer apply.
-        if stabilizer.gameID != game { corrections.clear() }
+        if stabilizer.gameID != gameID {
+            corrections.clear()
+            game += 1
+        }
 
         if let reading {
             snapshot.tracking = .reading
@@ -177,9 +209,16 @@ final class Pipeline: @unchecked Sendable {
         publish()
     }
 
-    private func publish() {
+    private func publish(corrected: Int? = nil) {
         let boards = corrections.apply(to: stabilizer.boards)
         snapshot.boards = boards
+        // Only the live camera teaches; an opened image never does.
+        if still == nil, let solver,
+           learned?.observe(boards, game: game, corrected: corrected, knows: solver.knows) == true {
+            self.solver?.learn(learned?.counts ?? [:])
+            advisedBoards = nil
+            if let problem = learned?.saveError { onError?(problem) }
+        }
         if boards != advisedBoards, let solver {
             // Show the tiles at once, then the suggestions when they are ready.
             snapshot.advice = nil

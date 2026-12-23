@@ -163,6 +163,26 @@ final class AppModel: ObservableObject {
         pipeline.correct(box: box, row: row, column: column, tile: tile)
     }
 
+    func forgetLearnedWords() {
+        pipeline.learnedCount { [weak self] count in
+            DispatchQueue.main.async { self?.confirmForget(count) }
+        }
+    }
+
+    private func confirmForget(_ count: Int) {
+        let alert = NSAlert()
+        alert.messageText = count == 0 ? "No learned words yet"
+            : "Forget \(count) learned \(count == 1 ? "word" : "words")?"
+        alert.informativeText = count == 0
+            ? "Words solved in front of the camera are remembered on this Mac and ranked higher."
+            : "They stop being ranked higher. This cannot be undone."
+        if count > 0 {
+            alert.addButton(withTitle: "Forget").hasDestructiveAction = true
+            alert.addButton(withTitle: "Cancel")
+        }
+        if alert.runModal() == .alertFirstButtonReturn && count > 0 { pipeline.forgetLearned() }
+    }
+
     func openImage() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]

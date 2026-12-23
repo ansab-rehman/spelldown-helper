@@ -17,6 +17,12 @@ public struct Opener: Sendable, Equatable {
     public var averageLeft: Double  // answers still possible after it, averaged over all answers
 }
 
+/// The guess that best splits the words still possible, whether or not it can be the answer.
+public struct NarrowingGuess: Sendable, Equatable {
+    public var word: String         // uppercase
+    public var averageLeft: Double  // words still possible after it, weighted by likelihood
+}
+
 public struct BoardAdvice: Sendable, Equatable {
     public enum Status: Sendable, Equatable { case open, solved, checkTiles, outOfTries }
     public var status: Status
@@ -24,6 +30,7 @@ public struct BoardAdvice: Sendable, Equatable {
     public var topAnswers: [RankedWord]   // at most 5
     public var bestGuess: ScoredGuess?
     public var openers: [Opener] = []     // at most 5, only for a box with no guesses
+    public var narrowing: NarrowingGuess? // only for an open box with a guess
 }
 
 public struct Advice: Sendable, Equatable {
@@ -33,11 +40,29 @@ public struct Advice: Sendable, Equatable {
 
 public struct Solver: Sendable {
     static let maxRows = 6
-    private let words: [Word]
+    /// Narrowing looks only at this many of the likeliest fitting words, to stay fast.
+    static let narrowingLimit = 2000
+    private var words: [Word]
     private let openers = OpenerCache()
 
     public init(wordsURL: URL) throws {
         words = try loadWords(wordsURL)
+    }
+
+    public func knows(_ word: String) -> Bool {
+        index(of: word) != nil
+    }
+
+    private func index(of word: String) -> Int? {
+        words.firstIndex { $0.text == word }
+    }
+
+    /// Ranks words the game has used higher. Replaces what was learned before.
+    public mutating func learn(_ counts: [String: Int]) {
+        for i in words.indices {
+            let seen = counts[words[i].text] ?? 0
+            if seen > 0 || words[i].isLearned { words[i].learn(seen: seen) }
+        }
     }
 
     public func advise(_ boards: Boards) -> Advice {
@@ -81,7 +106,62 @@ public struct Solver: Sendable {
         let out = board.rows.count >= Self.maxRows
         return BoardAdvice(status: out ? .outOfTries : .open, remaining: fits.count, topAnswers: Array(top),
                            bestGuess: out ? nil : bestGuess(fits: fits, total: total, rows: board.rows),
-                           openers: board.rows.isEmpty ? openers.get(words) : [])
+                           openers: board.rows.isEmpty ? openers.get(words) : [],
+                           narrowing: out || board.rows.isEmpty ? nil : narrowing(fits: fits, total: total))
+    }
+
+    /// Lowest sum of (likelihood of each color pattern)^2, less half the chance of solving outright.
+    /// Ties go to the likelier answer, then the earlier word.
+    private func narrowing(fits: [Int], total: Double) -> NarrowingGuess {
+        let likeliest = fits.sorted {
+            words[$0].weight != words[$1].weight ? words[$0].weight > words[$1].weight : words[$0].text < words[$1].text
+        }
+        var best = likeliest[0]
+        if fits.count > 2 {
+            let pool = Array(likeliest.prefix(Self.narrowingLimit))
+            var chance = [Double](repeating: 0, count: words.count)  // of being the answer
+            for w in pool { chance[w] = words[w].weight / total }
+            let guesses = words.indices.filter { words[$0].isAnswer || words[$0].isLearned || chance[$0] > 0 }
+
+            var scores = [Double](repeating: 0, count: guesses.count)
+            let chunks = min(64, guesses.count)
+            scores.withUnsafeMutableBufferPointer { buffer in
+                nonisolated(unsafe) let out = buffer  // each chunk writes its own slots
+                DispatchQueue.concurrentPerform(iterations: chunks) { chunk in
+                    var mass = [Double](repeating: 0, count: solvedPattern + 1)
+                    for g in stride(from: chunk, to: guesses.count, by: chunks) {
+                        let guess = words[guesses[g]].letters
+                        for w in pool { mass[pattern(guess: guess, answer: words[w].letters)] += chance[w] }
+                        var squares = 0.0
+                        for i in mass.indices {
+                            squares += mass[i] * mass[i]
+                            mass[i] = 0
+                        }
+                        out[g] = squares - 0.5 * chance[guesses[g]]
+                    }
+                }
+            }
+            var bestScore = Double.infinity
+            for (g, w) in guesses.enumerated() {
+                let score = scores[g]
+                let tie = abs(score - bestScore) <= 1e-12
+                if (!tie && score < bestScore)
+                    || (tie && (chance[w] > chance[best] || (chance[w] == chance[best] && words[w].text < words[best].text))) {
+                    best = w
+                    bestScore = score
+                }
+            }
+        }
+
+        var mass = [Double](repeating: 0, count: solvedPattern + 1)
+        var count = [Int](repeating: 0, count: solvedPattern + 1)
+        for w in fits {
+            let p = pattern(guess: words[best].letters, answer: words[w].letters)
+            mass[p] += words[w].weight / total
+            count[p] += 1
+        }
+        let left = mass.indices.reduce(0.0) { $0 + mass[$1] * Double(count[$1]) }
+        return NarrowingGuess(word: words[best].text, averageLeft: left)
     }
 
     /// The word, answer or not, with the most expected points (see `Scoring`).

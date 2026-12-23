@@ -119,6 +119,29 @@ private func boards(_ first: BoardState, _ second: BoardState = BoardState()) ->
         #expect(Array(after.boards[1...]) == Array(before.boards[1...]))
     }
 
+    @Test func narrowingWithTwoWordsOrFewerIsTheLikeliest() throws {
+        let advice = solver.advise(try fixtureBoards()).boards[2]
+        #expect(advice.narrowing?.word == "SWISH")
+        #expect(advice.narrowing?.averageLeft == 1)
+    }
+
+    @Test func narrowingOnFixtureBoards() throws {
+        let advice = solver.advise(try fixtureBoards())
+        for board in advice.boards {
+            let narrowing = try #require(board.narrowing)
+            #expect(narrowing.averageLeft >= 1 && narrowing.averageLeft < Double(max(2, board.remaining)))
+        }
+        // CACHE (99%), CAFFE and CAVIE: guessing CACHE solves it or leaves one.
+        #expect(advice.boards[3].narrowing?.word == "CACHE")
+        #expect(abs(advice.boards[3].narrowing!.averageLeft - 1) < 0.05)
+    }
+
+    @Test func noNarrowingOnEmptySolvedOrFinishedBoxes() {
+        let out = BoardState(rows: Array(repeating: row("FUZZY", "CRANE"), count: 6))
+        let advice = solver.advise([board(("CRANE", "ggggg")), out, BoardState(), board(("CRANE", "xxxxx"))])
+        #expect(advice.boards.map { $0.narrowing == nil } == [true, true, true, false])
+    }
+
     @Test func caresFleet() {
         let advice = solver.advise(boards(board(("CARES", "xxxgx"), ("FLEET", "xyygx"))))
         #expect(advice.boards[0].remaining == 28)

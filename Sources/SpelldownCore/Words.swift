@@ -4,6 +4,8 @@ import Foundation
 enum Likelihood {
     static let answerFactor = 1.0
     static let otherFactor = 0.05
+    /// A word the game has really used counts as an answer, times min(1 + times seen, maxBoost).
+    static let maxBoost = 4.0
     static func weight(score: Double, isAnswer: Bool) -> Double {
         pow(10, score / 2) * (isAnswer ? answerFactor : otherFactor)
     }
@@ -27,8 +29,25 @@ func letters(_ word: some StringProtocol) -> Letters? {
 struct Word: Sendable {
     let text: String   // uppercase
     let letters: Letters
-    let weight: Double
-    let isAnswer: Bool  // on the original Wordle answer list
+    let score: Double
+    let isAnswer: Bool   // on the original Wordle answer list
+    var weight: Double
+    var isLearned = false
+
+    init(text: String, letters: Letters, score: Double, isAnswer: Bool) {
+        self.text = text
+        self.letters = letters
+        self.score = score
+        self.isAnswer = isAnswer
+        weight = Likelihood.weight(score: score, isAnswer: isAnswer)
+    }
+
+    /// `seen` is how many times the game has used this word.
+    mutating func learn(seen: Int) {
+        isLearned = seen > 0
+        weight = Likelihood.weight(score: score, isAnswer: isAnswer || isLearned)
+        if isLearned { weight *= min(1 + Double(seen), Likelihood.maxBoost) }
+    }
 }
 
 /// Reads `word<TAB>score<TAB>isAnswer` lines.
@@ -37,9 +56,7 @@ func loadWords(_ url: URL) throws -> [Word] {
     let words: [Word] = content.split(whereSeparator: \.isNewline).compactMap { line in
         let f = line.split(separator: "\t")
         guard f.count == 3, let score = Double(f[1]), let l = letters(f[0]) else { return nil }
-        let isAnswer = f[2] == "1"
-        return Word(text: f[0].uppercased(), letters: l,
-                    weight: Likelihood.weight(score: score, isAnswer: isAnswer), isAnswer: isAnswer)
+        return Word(text: f[0].uppercased(), letters: l, score: score, isAnswer: f[2] == "1")
     }
     guard !words.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
     return words

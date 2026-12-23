@@ -12,6 +12,11 @@ struct SpelldownHelperApp: App {
                 .onAppear { model.start() }
         }
         .defaultSize(width: 1320, height: 780)
+        .commands {
+            CommandGroup(after: .newItem) {
+                Button("Forget learned words…") { model.forgetLearnedWords() }
+            }
+        }
     }
 }
 

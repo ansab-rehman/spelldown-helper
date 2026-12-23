@@ -9,7 +9,7 @@ struct BoardPanel: View {
     let correct: (_ row: Int, _ column: Int, _ tile: Tile) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
             header
             HStack(alignment: .top, spacing: 16) {
                 tiles
@@ -19,7 +19,7 @@ struct BoardPanel: View {
             Spacer(minLength: 0)
             footer
         }
-        .padding(12)
+        .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
         .overlay {
@@ -55,11 +55,11 @@ struct BoardPanel: View {
                 ProgressView().controlSize(.small)
             }
         }
-        .frame(height: 34)
+        .frame(height: 32)
     }
 
     private var tiles: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 3) {
             ForEach(0..<6, id: \.self) { row in
                 HStack(spacing: 4) {
                     ForEach(0..<5, id: \.self) { column in
@@ -103,17 +103,29 @@ struct BoardPanel: View {
     }
 
     @ViewBuilder private var footer: some View {
-        if let advice, advice.status == .open, let guess = advice.bestGuess {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Best for points").foregroundStyle(.secondary)
-                Text(guess.word).font(.system(size: 24, weight: .bold, design: .monospaced))
-                Spacer()
-                Text("\(guess.expectedPoints, specifier: "%.0f") pts").font(.title3).monospacedDigit()
+        if let advice, advice.status == .open {
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 2) {
+                if let narrowing = advice.narrowing {
+                    pick("Best for narrowing", narrowing.word,
+                         note: "~\(Int(narrowing.averageLeft.rounded())) left")
+                }
+                if let guess = advice.bestGuess {
+                    pick("Best for points", guess.word, note: "\(Int(guess.expectedPoints.rounded())) pts")
+                }
             }
         } else if advice?.status == .checkTiles {
             Text("No word fits these colors. Click a wrong tile to fix it.")
                 .foregroundStyle(.secondary)
         }
+    }
+
+    private func pick(_ label: String, _ word: String, note: String) -> some View {
+        GridRow {
+            Text(label).foregroundStyle(.secondary)
+            Text(word).font(.system(size: 20, weight: .bold, design: .monospaced))
+            Text(note).monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .lineLimit(1)
     }
 
     private static func percent(_ p: Double) -> String {
@@ -123,7 +135,7 @@ struct BoardPanel: View {
 
 /// A read tile; click to correct its letter or color.
 struct TileButton: View {
-    static let side: CGFloat = 32
+    static let side: CGFloat = 30
 
     let tile: Tile
     let save: (Tile) -> Void
