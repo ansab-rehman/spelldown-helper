@@ -100,6 +100,25 @@ private func boards(_ first: BoardState, _ second: BoardState = BoardState()) ->
         #expect(points[advice.bestBox!] == points.max())
     }
 
+    @Test func openersOnEmptyBoxes() {
+        let empty = solver.advise(boards(BoardState())).boards[0]
+        #expect(empty.openers.map(\.word).prefix(3) == ["RAISE", "ARISE", "IRATE"])
+        #expect(empty.openers.prefix(3).map { ($0.averageLeft * 10).rounded() / 10 } == [60.7, 63.5, 63.5])
+        #expect(empty.openers.count == 5)
+        #expect(empty.openers.map(\.averageLeft) == empty.openers.map(\.averageLeft).sorted())
+    }
+
+    @Test func noOpenersOnceABoxHasAGuess() throws {
+        var input = try fixtureBoards()
+        let before = solver.advise(input)
+        #expect(before.boards.allSatisfy { $0.openers.isEmpty })
+        // An empty box beside them does not change what they get.
+        input[0] = BoardState()
+        let after = solver.advise(input)
+        #expect(after.boards[0].openers.count == 5)
+        #expect(Array(after.boards[1...]) == Array(before.boards[1...]))
+    }
+
     @Test func caresFleet() {
         let advice = solver.advise(boards(board(("CARES", "xxxgx"), ("FLEET", "xyygx"))))
         #expect(advice.boards[0].remaining == 28)

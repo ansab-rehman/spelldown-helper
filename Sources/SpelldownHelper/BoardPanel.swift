@@ -79,17 +79,26 @@ struct BoardPanel: View {
     @ViewBuilder private var suggestions: some View {
         if let advice, advice.status == .open {
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(advice.topAnswers.enumerated()), id: \.element.word) { index, ranked in
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(ranked.word)
-                            .font(.system(size: index == 0 ? 28 : 22,
-                                          weight: index == 0 ? .bold : .medium, design: .monospaced))
-                        Spacer(minLength: 4)
-                        Text(Self.percent(ranked.probability))
-                            .font(.callout).monospacedDigit().foregroundStyle(.secondary)
+                if advice.openers.isEmpty {
+                    ForEach(Array(advice.topAnswers.enumerated()), id: \.element.word) { index, ranked in
+                        suggestion(ranked.word, note: Self.percent(ranked.probability), first: index == 0)
+                    }
+                } else {
+                    Text("Best first words").font(.callout).foregroundStyle(.secondary)
+                    ForEach(Array(advice.openers.enumerated()), id: \.element.word) { index, opener in
+                        suggestion(opener.word, note: "~\(Int(opener.averageLeft.rounded())) left", first: index == 0)
                     }
                 }
             }
+        }
+    }
+
+    private func suggestion(_ word: String, note: String, first: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(word)
+                .font(.system(size: first ? 28 : 22, weight: first ? .bold : .medium, design: .monospaced))
+            Spacer(minLength: 4)
+            Text(note).font(.callout).monospacedDigit().foregroundStyle(.secondary)
         }
     }
 

@@ -11,12 +11,19 @@ public struct ScoredGuess: Sendable, Equatable {
     public var expectedPoints: Double
 }
 
+/// A first guess that narrows the answers down the most, whatever colors come back.
+public struct Opener: Sendable, Equatable {
+    public var word: String         // uppercase
+    public var averageLeft: Double  // answers still possible after it, averaged over all answers
+}
+
 public struct BoardAdvice: Sendable, Equatable {
     public enum Status: Sendable, Equatable { case open, solved, checkTiles, outOfTries }
     public var status: Status
     public var remaining: Int
     public var topAnswers: [RankedWord]   // at most 5
     public var bestGuess: ScoredGuess?
+    public var openers: [Opener] = []     // at most 5, only for a box with no guesses
 }
 
 public struct Advice: Sendable, Equatable {
@@ -27,6 +34,7 @@ public struct Advice: Sendable, Equatable {
 public struct Solver: Sendable {
     static let maxRows = 6
     private let words: [Word]
+    private let openers = OpenerCache()
 
     public init(wordsURL: URL) throws {
         words = try loadWords(wordsURL)
@@ -72,7 +80,8 @@ public struct Solver: Sendable {
         }.prefix(5).map { RankedWord(word: words[$0].text, probability: words[$0].weight / total) }
         let out = board.rows.count >= Self.maxRows
         return BoardAdvice(status: out ? .outOfTries : .open, remaining: fits.count, topAnswers: Array(top),
-                           bestGuess: out ? nil : bestGuess(fits: fits, total: total, rows: board.rows))
+                           bestGuess: out ? nil : bestGuess(fits: fits, total: total, rows: board.rows),
+                           openers: board.rows.isEmpty ? openers.get(words) : [])
     }
 
     /// The word, answer or not, with the most expected points (see `Scoring`).
@@ -124,6 +133,41 @@ public struct Solver: Sendable {
             }
         }
         return ScoredGuess(word: words[bestIndex].text, expectedPoints: bestPoints)
+    }
+}
+
+/// The openers depend only on the word list, so they are worked out once, when first needed.
+private final class OpenerCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cached: [Opener]?
+
+    func get(_ words: [Word]) -> [Opener] {
+        lock.lock()
+        defer { lock.unlock() }
+        if let cached { return cached }
+        let result = Self.rank(words)
+        cached = result
+        return result
+    }
+
+    /// Tries every answer as a first guess against every answer. A guess splits the answers into
+    /// groups by the colors shown; the average number left is sum(group size^2) / answers.
+    private static func rank(_ words: [Word]) -> [Opener] {
+        let answers = words.filter(\.isAnswer)
+        var groups = [Int](repeating: 0, count: solvedPattern + 1)
+        let scored = answers.map { guess in
+            for answer in answers { groups[pattern(guess: guess.letters, answer: answer.letters)] += 1 }
+            var squares = 0
+            for i in groups.indices {
+                squares += groups[i] * groups[i]
+                groups[i] = 0
+            }
+            return (word: guess.text, squares: squares)
+        }
+        return scored
+            .sorted { $0.squares != $1.squares ? $0.squares < $1.squares : $0.word < $1.word }
+            .prefix(5)
+            .map { Opener(word: $0.word, averageLeft: Double($0.squares) / Double(answers.count)) }
     }
 }
 

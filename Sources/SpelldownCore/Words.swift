@@ -28,6 +28,7 @@ struct Word: Sendable {
     let text: String   // uppercase
     let letters: Letters
     let weight: Double
+    let isAnswer: Bool  // on the original Wordle answer list
 }
 
 /// Reads `word<TAB>score<TAB>isAnswer` lines.
@@ -36,8 +37,9 @@ func loadWords(_ url: URL) throws -> [Word] {
     let words: [Word] = content.split(whereSeparator: \.isNewline).compactMap { line in
         let f = line.split(separator: "\t")
         guard f.count == 3, let score = Double(f[1]), let l = letters(f[0]) else { return nil }
+        let isAnswer = f[2] == "1"
         return Word(text: f[0].uppercased(), letters: l,
-                    weight: Likelihood.weight(score: score, isAnswer: f[2] == "1"))
+                    weight: Likelihood.weight(score: score, isAnswer: isAnswer), isAnswer: isAnswer)
     }
     guard !words.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
     return words
